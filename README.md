@@ -1,110 +1,65 @@
-# rezuv
+# bawoc
 
-Lint-style schema lint checks for XML documents, implemented in TypeScript with zero dependencies.
+bawoc is an explainer for `ssh_config`, computing the effective options for a destination and attributing every value to its source.
 
-Schema lint checks for XML documents (typescript, single file, no dependencies)
+## Why it is hard
 
+OpenSSH lets the earliest occurrence win, contrary to what people expect. A wildcard stanza placed first quietly defeats later specific ones, so your intended identity goes unused.
 
-## Documentation
-
-- [Usage guide](./USAGE.md): commands, flags and exit codes
-- [Design notes](./DESIGN.md): scope and the decisions behind the output format
-- [FAQ](./FAQ.md): common questions about schema lint
-- [Changelog](./CHANGELOG.md): what changed in each release
-- [Examples](./EXAMPLES.md): sample inputs and the reports they produce
-- [Releases](https://github.com/tahuq/rezuv/releases) and [wiki](https://github.com/tahuq/rezuv/wiki)
-
-## Quick start
+## Usage
 
 ```sh
-npx rezuv sample.xml
+bawoc db-replica
+bawoc --only user,port admin@bastion
+bawoc --lint ~/.ssh/config
 ```
 
-From code:
+Given a host, it lists non-default settings alongside their origin.
 
-```ts
-import { run } from "./index";
+## Resolution
 
-process.exitCode = run(["--json", "sample.xml"]);
-```
+It follows includes where they appear, tests `Match` criteria and expands `%h` style placeholders. Conditions that would execute programs are skipped and marked unknown, unless you explicitly permit them. Options that accumulate, such as identity files and forwards, are listed in the order they will be tried.
 
-Returns 0 if nothing was found, 1 if any check failed, 2 if the input could not be read.
+## Lint findings
 
-## The problem
+- A wildcard block that shadows a later, more specific one.
+- Key paths that are missing or too permissive.
+- Agent forwarding enabled for every host.
+- Host key checking disabled.
+- Aliases defined twice.
 
-What goes wrong in practice: external entities can read local files if the parser resolves them (XXE); and separately, whitespace between elements may or may not be significant.
+## Why agent forwarding is flagged
 
-## Setup
+Anyone with root on the remote machine can use a forwarded agent to sign as you for as long as the session is open. For reaching a host behind another, `ProxyJump` gives the same convenience without exposing the agent, and the warning says so.
 
-```sh
-npm install github:tahuq/rezuv
-```
+## Too many authentication failures
 
-Zero dependencies; requires Node 20 or newer.
+If the agent holds many keys, a server may disconnect before the right one is offered. It tallies what would be tried and recommends restricting identities when appropriate.
 
-## Checks
+## Privacy
 
-- Namespace prefixes are arbitrary; only the URI identifies the namespace.
-- CDATA sections and escaped text are equivalent after parsing.
-- Attribute order is not significant, so canonical form needs sorting.
-- An XML declaration's encoding must match the actual bytes.
+It reads configuration files and checks permissions on keys without opening their contents. Nothing is contacted. Use `--redact` before sharing; names become stand-ins but the shape remains visible.
 
-## Command-line options
+## Comparing with ssh -G
 
-| Option | Effect |
-|---|---|
-| `--no-output` | only the exit status matters |
-| `--stop` | halt after the first failing check |
-| `--json` | emit a JSON array of findings |
-| `--from-stdin` | take input on standard input |
-| `--apply` | write fixes to a new file |
+`ssh -G` prints the final values but not where they came from. bawoc agrees with it and adds the origin, and `--verify` runs both and reports any difference.
 
-## Not supported
+## Exit status
 
-Regional variants are recognised but not normalised.
+Returns 0 if resolved, 1 on warnings, 2 on unreadable configuration.
 
-## Common questions
+## Canonicalisation
 
-**Large inputs?**
-It reads elements incrementally, so memory use stays low.
+With `CanonicalizeHostname` enabled the client rewrites a short name into a full one and then reads the configuration a second time. This second pass can activate blocks that did not match before, which explains settings that seem to come from nowhere. bawoc prints both passes and marks which values appeared in the second.
 
-**CI friendly?**
-Yes; exit status plus optional JSON.
+## System wide files
 
-**Same input, same output?**
-Yes, byte for byte.
+Machine level settings come second and merely supply gaps. Distributions often add their own snippets there, and they are attributed like any other source so that an unexpected setting can be traced to a package.
 
-**Why not a full framework?**
-This is meant to be dropped into a script without adding a dependency tree.
+## Portability
 
+Options that only one vendor's build understands are noted when the file may be shared between machines. `IgnoreUnknown` is suggested as the remedy.
 
-## Reporting issues
+## Installing
 
-Open an issue with the smallest element that shows the problem.
-
-## Reference
-
-External entities can read local files if the parser resolves them (XXE). Whitespace between elements may or may not be significant. Namespace prefixes are arbitrary; only the URI identifies the namespace. CDATA sections and escaped text are equivalent after parsing. Attribute order is not significant, so canonical form needs sorting. An XML declaration's encoding must match the actual bytes.
-
-## Example run
-
-```
-[FIXABLE] rezuv element=1 external entities can read local files if the parser resolve
-[WARN] rezuv element=2 whitespace between elements may or may not be significant
-[OK] rezuv element=3 namespace prefixes are arbitrary; only the URI identifies th
-[OK] rezuv element=4 CDATA sections and escaped text are equivalent after parsing
-[WARN] rezuv element=5 attribute order is not significant, so canonical form needs 
-[FIXABLE] rezuv element=6 an XML declaration's encoding must match the actual bytes
-```
-
-## How it is tested
-
-Tests run every check against small inputs and compare the result with a golden file. Regressions get a new golden file.
-
-## Principles
-
-Fails closed; options open it up. Results on stdout, errors on stderr. Unclear input is flagged rather than interpreted.
-
-## Releases
-
-- 0.1.0 published as a GitHub release.
+It needs only the standard library and an existing OpenSSH client for the optional comparison, and it never edits any file it reads.
